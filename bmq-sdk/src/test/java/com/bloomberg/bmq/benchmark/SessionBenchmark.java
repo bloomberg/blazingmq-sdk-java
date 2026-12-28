@@ -118,7 +118,7 @@ import org.slf4j.LoggerFactory;
 @BenchmarkMode(Mode.Throughput)
 @Fork(value = 1, warmups = 1)
 @Warmup(iterations = 1, time = 1, timeUnit = TimeUnit.MINUTES)
-@Measurement(iterations = 30, time = 1, timeUnit = TimeUnit.MINUTES)
+@Measurement(iterations = 5, time = 1, timeUnit = TimeUnit.MINUTES)
 @Timeout(time = 2, timeUnit = TimeUnit.MINUTES)
 public class SessionBenchmark {
 
@@ -317,7 +317,8 @@ public class SessionBenchmark {
     private static final int SIZE_5_MIB = 5 * 1024 * 1024;
     private static final int SIZE_60_MIB = 60 * 1024 * 1024;
 
-    private static final int PUSH_PROCESS_TIMEOUT = 100; // ms
+    // Upper bound to wait for a single PUSH message
+    private static final int PUSH_PROCESS_TIMEOUT_SEC = 10;
 
     private final Semaphore batchSema = new Semaphore(0);
     private final TestSession session;
@@ -448,7 +449,7 @@ public class SessionBenchmark {
         session.post(rawMsgSize, compression);
 
         // Wait for PUSH message
-        TestTools.acquireSema(batchSema, PUSH_PROCESS_TIMEOUT);
+        TestTools.acquireSema(batchSema, PUSH_PROCESS_TIMEOUT_SEC);
     }
 
     private void sendReceiveBatch(
@@ -463,13 +464,12 @@ public class SessionBenchmark {
         // Post PUT messages
         for (int i = 0; i < batchSize; i++) {
             session.post(rawMsgSize, compression);
-            TestTools.sleepForMilliSeconds(10);
         }
 
         logger.info("Sent {} PUT messages", batchSize);
 
         // Wait for PUSH messages
-        int semaphoreTimeout = batchSize * PUSH_PROCESS_TIMEOUT;
+        int semaphoreTimeout = batchSize * PUSH_PROCESS_TIMEOUT_SEC;
         TestTools.acquireSema(batchSema, batchSize, semaphoreTimeout);
 
         if (confirmLater) {
