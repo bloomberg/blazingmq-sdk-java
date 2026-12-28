@@ -63,7 +63,7 @@ public class QueueImpl implements QueueHandle {
     // Fields exposed to user thread
     private final QueueHandleParameters parameters; // mutable object and final field
     private volatile QueueState state;
-    private final ArrayList<PutMessageImpl> putMessages = new ArrayList<>();
+    private ArrayList<PutMessageImpl> putMessages = new ArrayList<>(); // guarded by lock
     private volatile boolean isSuspended = false;
     // Whether the queue is suspended.
     // While suspended, a queue receives no
@@ -279,15 +279,13 @@ public class QueueImpl implements QueueHandle {
         }
     }
 
-    public PutMessageImpl[] flush() throws BMQException {
-        PutMessageImpl[] msgs;
+    public void flush() throws BMQException {
+        final ArrayList<PutMessageImpl> msgs;
         synchronized (lock) {
-            msgs = new PutMessageImpl[putMessages.size()];
-            msgs = putMessages.toArray(msgs);
-            putMessages.clear();
+            msgs = putMessages;
+            putMessages = new ArrayList<>();
         }
         brokerSession.post(this, msgs);
-        return msgs;
     }
 
     @Override
