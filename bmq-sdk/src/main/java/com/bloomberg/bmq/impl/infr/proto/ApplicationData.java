@@ -28,6 +28,8 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.lang.invoke.MethodHandles;
 import java.nio.ByteBuffer;
+import java.util.zip.CRC32C;
+import java.util.zip.CheckedOutputStream;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -86,12 +88,50 @@ public class ApplicationData {
     }
 
     public ByteBuffer[] applicationData() throws IOException {
-        // TODO: used only to calculate CRC32. Can we avoid creating a copy?
-
         try (ByteBufferOutputStream bbos = new ByteBufferOutputStream()) {
             streamOut(bbos, false);
             return bbos.reset();
         }
+    }
+
+    /**
+     * Calculates CRC32-C of the application data as it is streamed out, without padding.
+     *
+     * <p>Unlike {@link #applicationData()}, this does not copy the payload.
+     *
+     * @return CRC32-C value
+     * @throws IOException if properties or compressed data cannot be read
+     */
+    public long calculateCrc32c() throws IOException {
+        final CRC32C crc = new CRC32C();
+
+        // Must match the order and content of streamOut()
+        if (hasProperties() && !arePropertiesCompressed) {
+            DataOutputStream out =
+                    new DataOutputStream(
+                            new CheckedOutputStream(OutputStream.nullOutputStream(), crc));
+            if (isOldStyleProperties) {
+                properties.streamOutOld(out);
+            } else {
+                properties.streamOut(out);
+            }
+        }
+
+        if (compressionType == CompressionAlgorithmType.E_NONE) {
+            if (payload != null) {
+                crc.update(payload);
+            }
+        } else {
+            // Compressed data is read via a copy to keep 'compressedData' intact.
+            try (ByteBufferOutputStream bbos = new ByteBufferOutputStream()) {
+                bbos.writeBytes(compressedData);
+                for (ByteBuffer b : bbos.reset()) {
+                    crc.update(b);
+                }
+            }
+        }
+
+        return crc.getValue();
     }
 
     public ByteBuffer[] payload() throws IOException {

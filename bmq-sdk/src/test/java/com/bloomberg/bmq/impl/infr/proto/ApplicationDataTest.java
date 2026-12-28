@@ -290,6 +290,9 @@ public class ApplicationDataTest {
         // Check applicationData() output
         assertArrayEquals(expected, appData.applicationData());
 
+        // Check CRC32-C is calculated over the same bytes
+        assertEquals(Crc32c.calculate(expected), appData.calculateCrc32c());
+
         // Revert limit
         expected[expected.length - 1].limit(lastBufferSize);
 
