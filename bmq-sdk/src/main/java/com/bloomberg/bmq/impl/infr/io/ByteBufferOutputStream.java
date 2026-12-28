@@ -42,6 +42,9 @@ public class ByteBufferOutputStream extends OutputStream implements DataOutput {
     private static final int KB = 1024;
     private static final int DEFAULT_BUF_SIZE = 4 * KB;
 
+    // Minimum unused space of a buffer worth keeping when a buffer is attached
+    private static final int MIN_TAIL_SIZE = 64;
+
     public ByteBufferOutputStream() {
         init(DEFAULT_BUF_SIZE);
     }
@@ -81,14 +84,14 @@ public class ByteBufferOutputStream extends OutputStream implements DataOutput {
         if (length <= 0 || (length > ba.length - offset)) return;
 
         int numBytesLeft = length;
-        while (true) {
+        while (numBytesLeft > 0) {
+            // The current buffer may be a full attached read-only segment
+            if (!currentBuffer.hasRemaining()) getNewBuffer();
+
             int numToWrite = Math.min(numBytesLeft, currentBuffer.remaining());
             currentBuffer.put(ba, offset, numToWrite);
             numBytesLeft -= numToWrite;
             offset += numToWrite;
-
-            if (numBytesLeft > 0) getNewBuffer();
-            else break;
         }
     }
 
@@ -108,39 +111,100 @@ public class ByteBufferOutputStream extends OutputStream implements DataOutput {
         throw new UnsupportedOperationException();
     }
 
+    /**
+     * Copies all bytes of the specified buffer, from index 0 to its limit, into this stream. The
+     * buffer's position is moved to its limit.
+     *
+     * @param b buffer to copy bytes from
+     * @throws IOException if the stream is not open
+     */
     public void writeBytes(ByteBuffer b) throws IOException {
         if (!isOpen) throw new IOException("Stream closed");
         b.rewind();
+        copyRemaining(b);
+    }
+
+    private void copyRemaining(ByteBuffer b) {
         while (b.hasRemaining()) {
-            if (currentBuffer.hasRemaining()) {
-                if (b.remaining() > currentBuffer.remaining()) {
-                    // Read one byte
-                    currentBuffer.put(b.get());
-                } else {
-                    // Read the whole buffer
-                    currentBuffer.put(b);
-                }
-                continue;
+            if (!currentBuffer.hasRemaining()) {
+                getNewBuffer();
             }
-            getNewBuffer();
+            final int n = Math.min(b.remaining(), currentBuffer.remaining());
+            currentBuffer.put(b.slice(b.position(), n));
+            b.position(b.position() + n);
         }
     }
 
     /**
-     * Appends the bytes in the specified ByteBuffer stream bbobs into this Stream. This stream and
-     * the bbos should be open for writing.
+     * Appends the remaining bytes of the specified buffer, from its position to its limit, to this
+     * stream without copying them. The buffer itself is not modified, but its content is shared
+     * with this stream and must not be changed while the stream or any buffers obtained from it are
+     * in use.
      *
-     * @param bbos stream to write bytes to
+     * @param b buffer to append
+     * @throws IOException if the stream is not open
+     */
+    public void writeBuffer(ByteBuffer b) throws IOException {
+        if (!isOpen) throw new IOException("Stream closed");
+        if (!b.hasRemaining()) return;
+
+        // Keep unused space of the current buffer for subsequent writes.
+        ByteBuffer tail = null;
+        if (!currentBuffer.isReadOnly() && currentBuffer.remaining() >= MIN_TAIL_SIZE) {
+            tail = currentBuffer.slice();
+            currentBuffer.limit(currentBuffer.position());
+        }
+
+        // Attached segments are stored as full, read-only buffers.
+        ByteBuffer segment = b.slice().asReadOnlyBuffer();
+        segment.position(segment.limit());
+
+        prevBuffersNumBytes += currentBuffer.position();
+        bbArray.add(++currentBufferIndex, segment);
+        currentBuffer = segment;
+
+        if (tail != null) {
+            bbArray.add(currentBufferIndex + 1, tail);
+        }
+    }
+
+    /**
+     * Appends the remaining bytes of each specified buffer without copying them.
+     *
+     * @param buffers buffers to append
+     * @throws IOException if the stream is not open
+     * @see #writeBuffer(ByteBuffer)
+     */
+    public void writeBuffers(ByteBuffer... buffers) throws IOException {
+        for (ByteBuffer b : buffers) {
+            writeBuffer(b);
+        }
+    }
+
+    /**
+     * Appends the content of the specified stream to this stream without copying it. The specified
+     * stream is not modified, but must not be reset while this stream is in use.
+     *
+     * @param bbos stream to append
+     * @throws IOException if either stream is not open
+     */
+    public void writeBuffers(ByteBufferOutputStream bbos) throws IOException {
+        if (!isOpen || !bbos.isOpen) throw new IOException("Stream closed");
+        writeBuffers(bbos.peek());
+    }
+
+    /**
+     * Copies the content of the specified stream into this stream. The specified stream is not
+     * modified. Both streams should be open.
+     *
+     * @param bbos stream to copy bytes from
      * @throws IOException if the stream is not open
      */
     public void writeBytes(ByteBufferOutputStream bbos) throws IOException {
-
         if (!isOpen || !bbos.isOpen) throw new IOException("Stream closed");
 
-        for (int i = 0; i < bbos.bbArray.size(); i++) {
-            ByteBuffer data = bbos.bbArray.get(i);
-            data.flip();
-            writeBytes(data);
+        for (ByteBuffer data : bbos.peek()) {
+            copyRemaining(data);
         }
     }
 
@@ -228,19 +292,18 @@ public class ByteBufferOutputStream extends OutputStream implements DataOutput {
     }
 
     /**
-     * Clears the Stream for reuse. Clears the previously stored data but leaves the stream in its
-     * previous state. If the stream is still open, then it can be reused to insert new data. Reuses
-     * previously allocated Buffers if possible.
+     * Returns read-only views of the data written so far, without changing the state of the stream.
+     * The views share content with the stream.
+     *
+     * @return ByteBuffer[] buffers in read mode
      */
-    public void clear() {
-        if (!isOpen) return;
-
-        for (int i = 0; i <= currentBufferIndex; i++) {
-            bbArray.get(i).clear();
+    public ByteBuffer[] peek() {
+        ByteBuffer[] views = new ByteBuffer[currentBufferIndex + 1];
+        for (int i = 0; i <= currentBufferIndex; ++i) {
+            ByteBuffer b = bbArray.get(i);
+            views[i] = b.slice(0, b.position()).asReadOnlyBuffer();
         }
-        prevBuffersNumBytes = 0;
-        currentBuffer = bbArray.get(0);
-        currentBufferIndex = 0;
+        return views;
     }
 
     public int numByteBuffers() {
@@ -252,7 +315,7 @@ public class ByteBufferOutputStream extends OutputStream implements DataOutput {
     }
 
     private void getNewBuffer() {
-        // Try to reuse a previously allocated buffer before allocating new.
+        // Use the unused tail of a buffer kept by writeBuffer() before allocating new.
         if (currentBufferIndex < bbArray.size() - 1) {
             prevBuffersNumBytes += currentBuffer.position();
             currentBuffer = bbArray.get(++currentBufferIndex);
