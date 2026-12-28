@@ -148,9 +148,9 @@ public class ProtocolEventTcpReader {
                             if (expectedDataSize <= 0) {
                                 throw new IOException("Wrong event size: " + expectedDataSize);
                             }
-                            byte[] b = new byte[expectedDataSize];
-                            restData.get(b, 0, expectedDataSize);
-                            addPayload(ByteBuffer.wrap(b));
+                            // Pass the event bytes on without copying them
+                            addPayload(restData.slice(restData.position(), expectedDataSize));
+                            restData.position(restData.position() + expectedDataSize);
                             restData = restData.slice();
                             ByteBuffer[] bb = new ByteBuffer[receivedPayloads.size()];
                             bb = receivedPayloads.toArray(bb);
