@@ -60,7 +60,7 @@ public abstract class MessageIterator {
                 return null;
             }
         } catch (IOException e) {
-            logger.debug("Fails to decode Message: ", e);
+            logger.warn("Failed to decode message, skipping the rest of the event: ", e);
             return null;
         }
     }
