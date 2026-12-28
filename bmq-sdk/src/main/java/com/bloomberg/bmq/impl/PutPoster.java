@@ -33,6 +33,7 @@ import java.io.IOException;
 import java.lang.invoke.MethodHandles;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.Map;
 import java.util.Set;
@@ -68,9 +69,9 @@ public final class PutPoster {
         maxEventSize = Argument.expectNotGreater(val, EventHeader.MAX_SIZE_SOFT, "max event size");
     }
 
-    public void pack(PutMessageImpl... msgs) {
+    public void pack(Collection<PutMessageImpl> msgs) {
         Argument.expectNonNull(msgs, "msgs");
-        Argument.expectPositive(msgs.length, "message array length");
+        Argument.expectPositive(msgs.size(), "message array length");
         for (PutMessageImpl m : msgs) {
             Argument.expectNonNull(m, "put message");
 
@@ -87,9 +88,19 @@ public final class PutPoster {
         }
     }
 
-    public void post(PutMessageImpl... msgs) {
+    public void pack(PutMessageImpl... msgs) {
+        Argument.expectNonNull(msgs, "msgs");
+        pack(Arrays.asList(msgs));
+    }
+
+    public void post(Collection<PutMessageImpl> msgs) {
         pack(msgs);
         flush();
+    }
+
+    public void post(PutMessageImpl... msgs) {
+        Argument.expectNonNull(msgs, "msgs");
+        post(Arrays.asList(msgs));
     }
 
     private void sendEvent() {

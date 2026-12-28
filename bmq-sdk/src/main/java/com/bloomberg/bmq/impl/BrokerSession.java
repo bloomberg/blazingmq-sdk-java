@@ -59,6 +59,7 @@ import java.io.IOException;
 import java.lang.invoke.MethodHandles;
 import java.nio.ByteBuffer;
 import java.time.Duration;
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
@@ -1242,9 +1243,14 @@ public final class BrokerSession
     }
 
     public void post(QueueHandle queueHandle, PutMessageImpl... msgs) throws BMQException {
+        Argument.expectNonNull(msgs, "msgs");
+        post(queueHandle, Arrays.asList(msgs));
+    }
+
+    public void post(QueueHandle queueHandle, Collection<PutMessageImpl> msgs) throws BMQException {
         Argument.expectNonNull(queueHandle, "queueHandle");
         Argument.expectNonNull(msgs, "msgs");
-        Argument.expectPositive(msgs.length, "message array length");
+        Argument.expectPositive(msgs.size(), "message array length");
 
         // Queue state guard
         QueueState state = queueHandle.getState();
